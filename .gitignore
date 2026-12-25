@@ -1,0 +1,9 @@
+/build/
+*.bin
+*.rom
+*.keys
+*.nsp
+*.xci
+*.img
+.venv/
+__pycache__/

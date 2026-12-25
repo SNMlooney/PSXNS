@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
+#include <string>
+
+namespace psxns {
+using u8 = std::uint8_t;
+using u32 = std::uint32_t;
+using u64 = std::uint64_t;
+struct Fault : std::runtime_error { using std::runtime_error::runtime_error; };
+
+struct Serial {
+    std::string output;
+    unsigned polls = 0;
+    unsigned busy = 0;
+    bool stuck = false;
+
+    u32 status() {
+        ++polls;
+        if (stuck) return 0;
+        if (!busy) return 0x60;
+        --busy;
+        return 0;
+    }
+    void send(u8 b) {
+        if (busy || stuck) throw Fault("TX while busy");
+        output.push_back(static_cast<char>(b));
+        busy = 1; // Synthetic latency, measured in status reads.
+    }
+};
+
+class Board {
+    std::array<u8,4096> rom{}, ram{};
+    static bool fits(u64 addr, u64 base, unsigned width) {
+        return addr >= base && addr - base <= 4096 - width;
+    }
+    static void validate(u64 addr, unsigned width) {
+        if (width != 1 && width != 4) throw Fault("unsupported width");
+        if (addr % width) throw Fault("unaligned access");
+    }
+public:
+    static constexpr u64 entry = 0x80000000, scratch = entry + 4096, uart = 0x70006000;
+    Serial serial;
+    explicit Board(std::span<const u8> code) {
+        if (code.empty() || code.size() > rom.size()) throw Fault("invalid image size");
+        std::copy(code.begin(), code.end(), rom.begin());
+    }
+    u32 read(u64 addr, unsigned width, bool fetch = false) {
+        validate(addr, width);
+        if (fetch && (width != 4 || !fits(addr, entry, width)))
+            throw Fault("execute outside code page");
+        if (addr == uart + 20 && width == 4) return serial.status();
+        const u8* p;
+        if (fits(addr, entry, width)) p = rom.data() + (addr - entry);
+        else if (fits(addr, scratch, width)) p = ram.data() + (addr - scratch);
+        else throw Fault("unmapped read");
+        u32 value = 0;
+        for (unsigned i = 0; i < width; ++i) value |= u32(p[i]) << (8*i);
+        return value;
+    }
+    void write(u64 addr, unsigned width, u32 value) {
+        validate(addr, width);
+        if (addr == uart && width == 1) return serial.send(u8(value));
+        if (!fits(addr, scratch, width)) throw Fault("invalid write");
+        for (unsigned i = 0; i < width; ++i) ram[addr - scratch + i] = u8(value >> (8*i));
+    }
+};
+}

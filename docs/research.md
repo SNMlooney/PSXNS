@@ -1,0 +1,48 @@
+# Can the original PS4 host Horizon OS?
+
+**Status — unresolved.** A PS4 host, an Arm CPU emulator and an accurate model of the guest hardware are separate problems. Success on a development PC only addresses part of the second and third problems.
+
+## Findings and decisions
+
+| Question | Evidence | Decision |
+| --- | --- | --- |
+| Is there a ready-made OS image for this host? | [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) describes replacements for specific components. [libnx](https://github.com/switchbrew/libnx) provides AArch64 user-space interfaces. Neither provides an x86-64 PS4 OS image. | Keep OS boot as an open research goal. Running an app against substitute services would answer a different question. |
+| Has anyone modeled the machine? | [xspe design notes](https://github.com/scarletnx/xspe/blob/main/docs/design.md) report execution of the Horizon kernel in a Tegra model. This is a maintainer claim. We did not reproduce it or verify a usable desktop or PS4 host. | Evaluate documented hardware coverage and testability before committing to a production backend. |
+| Can a generic Arm emulator do it? | [QEMU TCG](https://www.qemu.org/docs/master/system/arm/emulation.html) supports Armv8. The [virt board](https://www.qemu.org/docs/master/system/arm/virt.html) intentionally models generic hardware. | Use existing engines to cross-check instructions. Generic CPU support leaves board devices, boot state and timing unresolved. |
+| Will Linux work on the target? | [Linux psX](https://github.com/meerzulee/linux-psx/blob/master/docs/BOOTING.md) has hardware-specific prerequisites. Its [test records](https://github.com/meerzulee/linux-psx/releases) include a Slim with Baikal B1. | Do not extrapolate from Slim results. Record the original unit's CUH model family before selecting host tests. A serial number is unnecessary. |
+
+## Milestone 0.1 design
+
+The small C++ interpreter makes the first device test inspectable and dependency-free. It implements only the forms used here of MOVZ, MOVK, ADR, ADD immediate, LDR/STR byte and word, CBZ, TBZ and B. Register 31 is supported as the zero register. Stack-pointer forms fault. HLT #0 is a test convention. Unknown instructions stop execution. See [A64 instruction encodings](https://www.scs.stanford.edu/~zyedidia/arm64/).
+
+| Address | Contract |
+| --- | --- |
+| 0x80000000 | 4 KiB synthetic read/execute page, also the entry point |
+| 0x80001000 | 4 KiB little-endian synthetic scratch RAM, execute disabled |
+| 0x70006000 | Serial transmit, byte write |
+| 0x70006014 | Line status, aligned word read. Bit 5 indicates ready |
+
+The [Linux Tegra210 device tree](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/da4a6f99fd04a91f5e27b829668a726df8bbf376/arch/arm64/boot/dts/nvidia/tegra210.dtsi) documents the UART base and four-byte register stride. The status register follows [8250 conventions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/serial_reg.h). Our simplified transmitter starts ready, then stays busy for one status read per byte. That timing is invented for the test. Only two registers exist. All addresses are guest addresses. No physical device is accessed.
+
+## Validation
+
+The initial run used GCC 14.2 on x86-64 Linux. All 19 checks passed. AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled because the test environment prevented LeakSanitizer from running. No console test has been performed.
+
+An independent development check ran the same bytes in [Unicorn](https://www.unicorn-engine.org/) 2.1.4, starting at 0x80000000 with zeroed registers and 8 KiB of mapped memory. The reference device alternated 0x60 and zero on status reads and recorded byte writes. A code hook stopped before executing HLT. All 239 address/opcode pairs including HLT matched, as did the transcript, 45 polls, register X6 and the scratch word. This checks one execution path. The reference engine is not shipped. The local verification target compares a saved trace digest and does not invoke Unicorn.
+
+The checked-in guest bytes avoid a cross-compiler dependency for ordinary builds. To verify them with Python 3 and Zig 0.14.1, run from the repository root on an unmodified checkout.
+
+```sh
+python3 tools/assemble.py
+git diff --exit-code -- guest/hello.inc
+make verify
+```
+
+The generator extracts a self-contained .text section. Keep all labels local and avoid external relocations. Changes to the guest require reviewing both the expected result and trace before updating fixtures.
+
+## Next experiments
+
+1. **Timer and interrupt delivery.** Replace poll-count latency with a deterministic clock. Run an original guest that acknowledges one timer event and resumes. Test masked, late and repeated events.
+2. **Privileged execution.** Compare a full-system backend with the interpreter using the same serial test, then run a separate exception-vector test. Require reproducible fault and return addresses before attempting address translation.
+3. **Host feasibility.** Benchmark the same test corpus on a PC and an already available compatible Linux host. Record CPU features, memory use and throughput. A single serial loop cannot predict OS performance.
+4. **Reassess feasibility.** Multiprocessor startup, memory translation, storage, display, GPU, system controllers and the required initial machine state remain unresolved. There is no OS boot estimate.
