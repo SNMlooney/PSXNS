@@ -22,9 +22,9 @@ The small C++ interpreter makes the first device test inspectable and dependency
 | 0x70006000 | Serial transmit, byte write |
 | 0x70006014 | Line status, aligned word read. Bit 5 indicates ready |
 
-The [Linux Tegra210 device tree](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/da4a6f99fd04a91f5e27b829668a726df8bbf376/arch/arm64/boot/dts/nvidia/tegra210.dtsi) documents the UART base and four-byte register stride. The status register follows [8250 conventions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/serial_reg.h). Our simplified transmitter starts ready, then stays busy for one status read per byte. That timing is invented for the test. Only two registers exist. All addresses are guest addresses. No physical device is accessed.
+The [Linux Tegra210 device tree](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/da4a6f99fd04a91f5e27b829668a726df8bbf376/arch/arm64/boot/dts/nvidia/tegra210.dtsi) documents the UART base and four-byte register stride. The status register follows [8250 conventions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/serial_reg.h). In 0.1 the transmitter started ready, then stayed busy for one status read per byte. In 0.2 it uses a virtual clock. That timing is invented for the test. Only two UART registers exist. All addresses are guest addresses. No physical device is accessed.
 
-## Validation
+## Validation of 0.1
 
 The initial run used GCC 14.2 on x86-64 Linux. All 19 checks passed. AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled because the test environment prevented LeakSanitizer from running. No console test has been performed.
 
@@ -34,15 +34,18 @@ The checked-in guest bytes avoid a cross-compiler dependency for ordinary builds
 
 ```sh
 python3 tools/assemble.py
-git diff --exit-code -- guest/hello.inc
+git diff --exit-code -- guest/hello.inc guest/timer.inc
 make verify
 ```
 
 The generator extracts a self-contained .text section. Keep all labels local and avoid external relocations. Changes to the guest require reviewing both the expected result and trace before updating fixtures.
 
+## Milestone 0.2 results
+
+[Timer and interrupt delivery](timer.md) passed the second guest test. The updated suite passes 46 checks, including masked, late and repeated events. Both traces match the optional Unicorn comparison with scripted I/O and an injected IRQ. The UART trace is unchanged. AddressSanitizer and UndefinedBehaviorSanitizer passed with the same leak detection limitation.
+
 ## Next experiments
 
-1. **Timer and interrupt delivery.** Replace poll-count latency with a deterministic clock. Run an original guest that acknowledges one timer event and resumes. Test masked, late and repeated events.
-2. **Privileged execution.** Compare a full-system backend with the interpreter using the same serial test, then run a separate exception-vector test. Require reproducible fault and return addresses before attempting address translation.
-3. **Host feasibility.** Benchmark the same test corpus on a PC and an already available compatible Linux host. Record CPU features, memory use and throughput. A single serial loop cannot predict OS performance.
-4. **Reassess feasibility.** Multiprocessor startup, memory translation, storage, display, GPU, system controllers and the required initial machine state remain unresolved. There is no OS boot estimate.
+1. **Expand privileged execution.** Compare a full-system backend with the interpreter using the same serial test, then run a separate exception-vector test. Require reproducible fault and return addresses before attempting address translation.
+2. **Host feasibility.** Benchmark the same test corpus on a PC and an already available compatible Linux host. Record CPU features, memory use and throughput. A single serial loop cannot predict OS performance.
+3. **Reassess feasibility.** Multiprocessor startup, memory translation, storage, display, GPU, system controllers and the required initial machine state remain unresolved. There is no OS boot estimate.

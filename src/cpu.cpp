@@ -11,11 +11,22 @@ static u64 extend(u64 field, unsigned bits) {
 
 void Cpu::run(Board& board, unsigned budget, std::ostream* trace) {
     for (unsigned i = 0; i < budget; ++i) {
+        // Sample the IRQ line before fetching the next instruction.
+        if (board.timer.pending() && !irq_masked) {
+            if (handling) throw Fault("nested IRQ unsupported");
+            saved_mask = irq_masked;
+            irq_masked = handling = true;
+            elr = pc;
+            pc = vbar + 0x280;
+            ++irqs;
+        }
         const u32 ins = board.read(pc, 4, true);
         if (trace) *trace << std::hex << pc << "  " << std::setw(8)
                           << std::setfill('0') << ins << std::dec << '\n';
         ++steps;
-        if (execute(board, ins)) return;
+        const bool halted = execute(board, ins);
+        board.advance(1);
+        if (halted) return;
     }
     throw Fault("instruction budget exhausted");
 }
@@ -31,7 +42,26 @@ bool Cpu::execute(Board& b, u32 ins) {
     u64 next = pc + 4;
 
     if (ins == 0xd4400000) return true; // HLT #0 is our stop marker.
-    if ((ins & 0x5f800000) == 0x52800000) { // MOVZ / MOVK
+    if ((ins & 0xffffffe0) == 0xd518c000) { // MSR VBAR_EL1, Xt
+        if (reg(d) & 0x7ff) throw Fault("unaligned vector base");
+        vbar = reg(d);
+    } else if ((ins & 0xffffffe0) == 0xd5384020) { // MRS Xt, ELR_EL1
+        put(elr);
+    } else if (ins == 0xd5033fdf) { // ISB, no pipeline in this interpreter
+    } else if (ins == 0xd50342ff || ins == 0xd50342df) { // DAIFClr/Set #2
+        irq_masked = ins == 0xd50342df;
+    } else if (ins == 0xd503207f) { // WFI
+        if (!b.timer.pending()) {
+            if (!b.timer.remaining()) throw Fault("WFI without wake source");
+            // The normal instruction tick accounts for the final cycle.
+            b.advance(b.timer.remaining() - 1);
+        }
+    } else if (ins == 0xd69f03e0) { // ERET in the single-level IRQ model
+        if (!handling) throw Fault("ERET outside IRQ");
+        handling = false;
+        irq_masked = saved_mask;
+        next = elr;
+    } else if ((ins & 0x5f800000) == 0x52800000) { // MOVZ / MOVK
         const unsigned shift = ((ins >> 21) & 3) * 16;
         if (!wide && shift >= 32) throw Fault("invalid move shift");
         const u64 imm = (ins >> 5) & 0xffff;
