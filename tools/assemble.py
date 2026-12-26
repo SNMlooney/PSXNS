@@ -6,7 +6,7 @@ import subprocess
 
 zig = os.getenv("ZIG", "zig")
 Path("build").mkdir(exist_ok=True)
-for name in ("hello", "timer"):
+for name in ("hello", "timer", "mmu"):
     subprocess.run([zig, "cc", "-target", "aarch64-freestanding", "-c",
                     f"guest/{name}.S", "-o", f"build/{name}.o"], check=True)
     subprocess.run([zig, "objcopy", "-j", ".text", "-O", "binary",

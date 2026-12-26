@@ -20,13 +20,26 @@ void Cpu::run(Board& board, unsigned budget, std::ostream* trace) {
             pc = vbar + 0x280;
             ++irqs;
         }
-        const u32 ins = board.read(pc, 4, true);
-        if (trace) *trace << std::hex << pc << "  " << std::setw(8)
-                          << std::setfill('0') << ins << std::dec << '\n';
-        ++steps;
-        const bool halted = execute(board, ins);
-        board.advance(1);
-        if (halted) return;
+        try {
+            const u64 physical = mmu.translate(board, pc, Access::fetch);
+            const u32 ins = board.read(physical, 4, true);
+            if (trace) *trace << std::hex << pc << "  " << std::setw(8)
+                              << std::setfill('0') << ins << std::dec << '\n';
+            ++steps;
+            const bool halted = execute(board, ins);
+            board.advance(1);
+            if (halted) return;
+        } catch (const Abort& fault) {
+            if (handling) throw Fault("nested synchronous abort unsupported");
+            saved_mask = irq_masked;
+            irq_masked = handling = true;
+            elr = pc;
+            far = fault.address;
+            esr = fault.syndrome;
+            pc = vbar + 0x200;
+            ++aborts;
+            board.advance(1);
+        }
     }
     throw Fault("instruction budget exhausted");
 }
@@ -47,6 +60,21 @@ bool Cpu::execute(Board& b, u32 ins) {
         vbar = reg(d);
     } else if ((ins & 0xffffffe0) == 0xd5384020) { // MRS Xt, ELR_EL1
         put(elr);
+    } else if ((ins & 0xffffffe0) == 0xd5184020) { // MSR ELR_EL1, Xt
+        elr = reg(d);
+    } else if ((ins & 0xffffffe0) == 0xd5386000) { // MRS Xt, FAR_EL1
+        put(far);
+    } else if ((ins & 0xffffffe0) == 0xd5385200) { // MRS Xt, ESR_EL1
+        put(esr);
+    } else if ((ins & 0xffffffe0) == 0xd5182000) {
+        mmu.set_root(reg(d));
+    } else if ((ins & 0xffffffe0) == 0xd5182040) {
+        mmu.set_tcr(reg(d));
+    } else if ((ins & 0xffffffe0) == 0xd518a200) {
+        mmu.set_mair(reg(d));
+    } else if ((ins & 0xffffffe0) == 0xd5181000) {
+        mmu.set_control(reg(d));
+    } else if (ins == 0xd5033f9f) { // DSB SY, stores already visible
     } else if (ins == 0xd5033fdf) { // ISB, no pipeline in this interpreter
     } else if (ins == 0xd50342ff || ins == 0xd50342df) { // DAIFClr/Set #2
         irq_masked = ins == 0xd50342df;
@@ -56,8 +84,8 @@ bool Cpu::execute(Board& b, u32 ins) {
             // The normal instruction tick accounts for the final cycle.
             b.advance(b.timer.remaining() - 1);
         }
-    } else if (ins == 0xd69f03e0) { // ERET in the single-level IRQ model
-        if (!handling) throw Fault("ERET outside IRQ");
+    } else if (ins == 0xd69f03e0) { // ERET in the single-level exception model
+        if (!handling) throw Fault("ERET outside exception");
         handling = false;
         irq_masked = saved_mask;
         next = elr;
@@ -78,8 +106,8 @@ bool Cpu::execute(Board& b, u32 ins) {
         if (n == 31) throw Fault("SP unsupported");
         const unsigned width = wide ? 4 : 1;
         const u64 addr = reg(n) + imm12 * width;
-        if (ins & (1u << 22)) put(b.read(addr, width));
-        else b.write(addr, width, u32(reg(d)));
+        if (ins & (1u << 22)) put(b.read(mmu.translate(b, addr, Access::load), width));
+        else b.write(mmu.translate(b, addr, Access::store), width, u32(reg(d)));
     } else if ((ins & 0xfc000000) == 0x14000000) { // B
         next = pc + 4 * extend(ins & 0x3ffffff, 26);
     } else if ((ins & 0x7f000000) == 0x34000000) { // CBZ

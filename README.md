@@ -2,7 +2,9 @@
 
 An experiment in running Arm system software on x86-64 Linux. The long-term question is whether an original PlayStation 4 could host a machine model capable of booting Horizon OS.
 
-**Milestone 0.2 — timer interrupts.** Two original AArch64 programs run on a small C++ interpreter. One prints a message through a simulated serial port. The other waits for a timer, acknowledges an interrupt and returns to the interrupted code. PSXNS cannot boot Horizon OS, run games or start on a stock PS4. No console is needed to try it.
+**Milestone 0.3 — virtual memory.** An original AArch64 program now builds page tables, traps a read-only write and resumes execution. The serial and timer experiments remain available.
+
+PSXNS cannot boot Horizon OS, run games or start on a stock PS4. No console is needed to try it.
 
 ## Run on Linux
 
@@ -17,20 +19,27 @@ make test
 Expected output after compilation
 
 ```text
-46 checks passed
+83 checks passed
 PSXNS | Timer IRQ acknowledged
 PASS  irqs=1  resume=0x80000028  ticks=49  steps=20
+PSXNS | Read-only write blocked
+PASS  value=42  aborts=1  fault=0x40002000  resume=0x40000094  steps=45
 PSXNS | AArch64 online
 PASS  bytes=23  polls=45  steps=239
 ```
 
 | Command | What you get |
 | --- | --- |
+| `./build/psxns --mmu --trace` | See the read-only write trigger an exception |
 | `make run` | Run the serial demo |
 | `./build/psxns --timer --trace` | Follow the interrupt into the handler and back |
-| `make verify` | Run tests and check both instruction traces with sha256sum |
+| `make verify` | Run tests and check all three instruction traces with sha256sum |
 | `./build/psxns --trace 2>build/trace` | Save instruction addresses and opcodes for inspection |
 | `make clean` | Remove local build products |
+
+## See a blocked write
+
+Two virtual addresses point to one physical page. The guest writes 42 through one address and reads it through the other. When it tries to write 99 through the read-only address, the processor calls the guest handler. The value stays 42. [Follow the trace and read the limitations](docs/mmu.md).
 
 ## Watch the timer interrupt
 

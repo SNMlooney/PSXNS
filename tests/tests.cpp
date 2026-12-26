@@ -88,7 +88,7 @@ static void timer_checks() {
     bad.pc = Board::entry+36;
     fault("WFI without wake source", [&]{ bad.run(invalid); });
     bad.pc = Board::entry+0x294;
-    fault("ERET outside IRQ", [&]{ bad.run(invalid); });
+    fault("ERET outside exception", [&]{ bad.run(invalid); });
     bad.pc = Board::entry+4;
     bad.x[0] = Board::entry+4;
     fault("unaligned vector base", [&]{ bad.run(invalid); });
@@ -99,7 +99,85 @@ static void timer_checks() {
     fault("nested IRQ unsupported", [&]{ bad.run(invalid); });
 }
 
+static void mmu_checks() {
+    constexpr u64 start = Board::mmu_entry, root = Board::table_base;
+    constexpr u64 middle = root + 4096, leaf = middle + 4096;
+    constexpr u64 rw = start+4096, ro = start+8192;
+    Board b(mmu_demo, start);
+    Cpu c(b.start());
+    check(c.mmu.translate(b, ro, Access::load) == ro, "MMU initially off");
+    c.run(b);
+    check(c.mmu.enabled() && c.aborts == 1 && !c.handling, "one synchronous abort");
+    check(c.steps == 45 && c.pc == start+0x98, "MMU halt");
+    check(c.x[10] == 42 && c.x[6] == 42 && b.read(rw,4) == 42, "alias and denied store");
+    check(c.far == ro && c.x[11] == ro, "FAR is virtual");
+    check(c.esr == 0x9600004f && c.x[12] == c.esr, "store permission syndrome");
+    check(c.x[13] == start+0x90 && c.elr == start+0x94, "saved and adjusted ELR");
+    check(c.mmu.translate(b, ro+4095, Access::load) == rw+4095, "last byte alias");
+    check(c.mmu.translate(b, rw+4, Access::store) == rw+4, "writable page");
+    check(c.mmu.translate(b, start+512, Access::fetch) == start+512, "code mapping");
+
+    auto denied = [&](u64 va, Access access, u32 syndrome) {
+        try { c.mmu.translate(b,va,access); }
+        catch (const Abort& a) {
+            check(a.address == va && a.syndrome == syndrome, "abort details");
+            return;
+        }
+        throw std::runtime_error("expected guest fault");
+    };
+    denied(ro,Access::store,0x9600004f);
+    denied(start,Access::store,0x9600004f);
+    denied(rw,Access::fetch,0x8600000f);
+    denied(ro,Access::fetch,0x8600000f);
+    denied(0,Access::load,0x96000005);
+    denied(start+0x200000,Access::store,0x96000046);
+    denied(start+0x3000,Access::fetch,0x86000007);
+    denied(u64{1}<<39,Access::load,0x96000000);
+    b.write(leaf+16,4,u32(rw)|3);
+    denied(ro,Access::load,0x9600000b);
+    b.write(leaf+16,4,u32(rw)|1);
+    denied(ro,Access::load,0x96000007);
+    b.write(leaf+16,4,u32(rw)|0x443);
+    fault("unsupported page attributes", [&]{ c.mmu.translate(b,ro,Access::load); });
+    b.write(middle,4,1);
+    fault("block descriptors unsupported", [&]{ c.mmu.translate(b,rw,Access::load); });
+    b.write(middle,4,u32(leaf)|3);
+    b.write(middle+4,4,1);
+    fault("unsupported table attributes", [&]{ c.mmu.translate(b,rw,Access::load); });
+    fault("invalid table address", [&]{ b.descriptor(root+4); });
+    fault("invalid table address", [&]{ b.descriptor(leaf+4096); });
+    fault("invalid table address", [&]{ b.descriptor(Board::uart); });
+    fault("unsupported TTBR0_EL1", [&]{ c.mmu.set_root(root+8); });
+    fault("unsupported SCTLR_EL1", [&]{ c.mmu.set_control(2); });
+    c.mmu.set_tcr(0);
+    fault("unsupported translation regime", [&]{ c.mmu.translate(b,0,Access::load); });
+    c.mmu.set_control(Mmu::control-1);
+    check(c.mmu.translate(b,rw,Access::fetch) == rw, "disabled translation");
+
+    // Stop just after the vector is entered. A second fault must preserve
+    // the original state instead of recursively re-entering the handler.
+    Board bad(mmu_demo,start);
+    Cpu second(start);
+    second.irq_masked = false;
+    fault("instruction budget exhausted", [&]{ second.run(bad,37); });
+    check(second.handling && second.irq_masked && second.pc == start+0x200,
+          "exception entry masks IRQ");
+    bad.write(leaf,4,0);
+    fault("nested synchronous abort unsupported", [&]{ second.run(bad); });
+    check(second.elr == start+0x90 && second.far == ro, "nested fault preserves ELR/FAR");
+    bad.write(leaf,4,u32(start)|0x483);
+    second.run(bad);
+    check(!second.handling && !second.irq_masked, "return restores original mask");
+
+    // Resume a CPU at an execute-never address, without fetching a RAM opcode.
+    second.pc = rw;
+    fault("instruction budget exhausted", [&]{ second.run(bad,1); });
+    check(second.pc == start+0x200 && second.elr == rw && second.esr == 0x8600000f,
+          "instruction abort enters vector");
+}
+
 int main() {
+    mmu_checks();
     timer_checks();
     Board b(hello);
     Cpu c;

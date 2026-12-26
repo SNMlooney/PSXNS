@@ -34,7 +34,7 @@ The checked-in guest bytes avoid a cross-compiler dependency for ordinary builds
 
 ```sh
 python3 tools/assemble.py
-git diff --exit-code -- guest/hello.inc guest/timer.inc
+git diff --exit-code -- guest/hello.inc guest/timer.inc guest/mmu.inc
 make verify
 ```
 
@@ -44,8 +44,12 @@ The generator extracts a self-contained .text section. Keep all labels local and
 
 [Timer and interrupt delivery](timer.md) passed the second guest test. The updated suite passes 46 checks, including masked, late and repeated events. Both traces match the optional Unicorn comparison with scripted I/O and an injected IRQ. The UART trace is unchanged. AddressSanitizer and UndefinedBehaviorSanitizer passed with the same leak detection limitation.
 
+## Milestone 0.3 results
+
+[Virtual memory and synchronous exceptions](mmu.md) passed the third guest test. The suite now has 83 checks. All three guest traces match the optional CPU comparison under the conditions described for each experiment. The higher-address translation case is unresolved. AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled.
+
 ## Next experiments
 
-1. **Expand privileged execution.** Compare a full-system backend with the interpreter using the same serial test, then run a separate exception-vector test. Require reproducible fault and return addresses before attempting address translation.
+1. **Compare full-system behavior.** Reproduce the memory demo on another backend at both address ranges. Compare fault syndromes and vector entry without host-supplied exception registers. Investigate the higher-address fetch failure before expanding the memory model.
 2. **Host feasibility.** Benchmark the same test corpus on a PC and an already available compatible Linux host. Record CPU features, memory use and throughput. A single serial loop cannot predict OS performance.
-3. **Reassess feasibility.** Multiprocessor startup, memory translation, storage, display, GPU, system controllers and the required initial machine state remain unresolved. There is no OS boot estimate.
+3. **Reassess feasibility.** Multiprocessor startup, full address translation, storage, display, GPU, system controllers and the required initial machine state remain unresolved. There is no OS boot estimate.

@@ -1,5 +1,5 @@
 CXXFLAGS ?= -O2 -Wall -Wextra -Wpedantic
-COMMON = src/cpu.cpp src/cpu.hpp src/board.hpp src/timer.hpp guest/hello.inc guest/timer.inc
+COMMON = src/cpu.cpp src/cpu.hpp src/mmu.hpp guest/mmu.inc src/board.hpp src/timer.hpp guest/hello.inc guest/timer.inc
 .PHONY: all run test clean
 all: build/psxns
 build/psxns: src/main.cpp $(COMMON)
@@ -11,6 +11,7 @@ build/tests: tests/tests.cpp $(COMMON)
 test: build/tests build/psxns
 	./build/tests
 	./build/psxns --timer
+	./build/psxns --mmu
 	./build/psxns
 run: build/psxns
 	./build/psxns
@@ -21,4 +22,5 @@ clean:
 verify: test
 	./build/psxns --trace 2>build/trace
 	./build/psxns --timer --trace 2>build/timer.trace
+	./build/psxns --mmu --trace 2>build/mmu.trace
 	sha256sum --check tests/trace.sha256

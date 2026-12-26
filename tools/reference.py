@@ -3,9 +3,9 @@
 from pathlib import Path
 import re
 
-from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
+from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_INTR, UC_TLB_CPU
 from unicorn.arm64_const import (
-    UC_ARM64_REG_ELR_EL1, UC_ARM64_REG_PC, UC_ARM64_REG_PSTATE,
+    UC_ARM64_REG_X10, UC_ARM64_REG_ELR_EL1, UC_ARM64_REG_PC, UC_ARM64_REG_PSTATE,
     UC_ARM64_REG_VBAR_EL1, UC_ARM64_REG_X6, UC_ARM64_REG_X7,
 )
 
@@ -18,12 +18,12 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def guest(name):
+def guest(name, base=ENTRY):
     source = Path(f"guest/{name}.inc").read_text()
     image = bytes(int(h, 16) for h in re.findall(r"0x([0-9a-f]{2})", source))
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-    cpu.mem_map(ENTRY, 8192)
-    cpu.mem_write(ENTRY, image)
+    cpu.mem_map(base, 8192)
+    cpu.mem_write(base, image)
     trace = []
 
     def step(engine, address, size, _):
@@ -36,13 +36,13 @@ def guest(name):
     return cpu, trace
 
 
-def compare(cpu, trace, path, count):
+def compare(cpu, trace, path, count, base=ENTRY):
     expected = [tuple(int(w, 16) for w in line.split())
                 for line in Path(path).read_text().splitlines()]
     require(trace == expected and trace[-1][1] == STOP, f"trace mismatch in {path}")
     require(cpu.reg_read(UC_ARM64_REG_X6) == count, "wrong X6")
-    require(int.from_bytes(cpu.mem_read(ENTRY+4096, 4), "little") == count, "wrong RAM")
-    print(f"{path} matched {len(trace)} instructions, I/O and guest result")
+    require(int.from_bytes(cpu.mem_read(base+4096, 4), "little") == count, "wrong RAM")
+    print(f"{path} matched {len(trace)} instructions and guest result")
 
 
 def serial():
@@ -98,6 +98,37 @@ def timer():
     compare(cpu, trace, "build/timer.trace", 1)
 
 
+def mmu():
+    base = 0x40000000
+    cpu, trace = guest("mmu", base)
+    cpu.mem_map(base+0x4000, 3*4096)
+    cpu.reg_write(UC_ARM64_REG_PSTATE, 0x3c5)
+    cpu.ctl_set_tlb_mode(UC_TLB_CPU)
+    faults = []
+
+    def stop_on_exception(engine, number, _):
+        faults.append((number, engine.reg_read(UC_ARM64_REG_PC)))
+        engine.emu_stop()
+
+    cpu.hook_add(UC_HOOK_INTR, stop_on_exception)
+    cpu.emu_start(base, base+4096, count=128)
+    require(faults == [(4, base+0x90)], "expected a data abort on the alias store")
+    require(cpu.reg_read(UC_ARM64_REG_X10) == 42, "read-only alias did not resolve")
+    require(cpu.mem_read(base+4096, 4) == (42).to_bytes(4, "little"), "store committed")
+
+    # Unicorn reports the abort to the hook. Supply the exception entry state
+    # explicitly so its CPU can execute the handler and return instructions.
+    cpu.reg_write(UC_ARM64_REG_ELR_EL1, faults[0][1])
+    cpu.cpr_write(3, 0, 4, 0, 0, cpu.reg_read(UC_ARM64_REG_PSTATE))
+    cpu.cpr_write(3, 0, 6, 0, 0, base+8192)  # FAR_EL1
+    cpu.cpr_write(3, 0, 5, 2, 0, 0x9600004f)  # ESR_EL1
+    vector = cpu.reg_read(UC_ARM64_REG_VBAR_EL1) + 0x200
+    cpu.emu_start(vector, base+4096, count=32)
+    require(len(faults) == 1, "unexpected additional fault")
+    compare(cpu, trace, "build/mmu.trace", 42, base)
+
+
 if __name__ == "__main__":
     serial()
     timer()
+    mmu()
