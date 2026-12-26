@@ -24,6 +24,9 @@ private:
 inline constexpr u8 mmu_demo[] = {
 #include "../guest/mmu.inc"
 };
+inline constexpr u8 mmu_low_demo[] = {
+#include "../guest/mmu_low.inc"
+};
 inline constexpr u8 timer_demo[] = {
 #include "../guest/timer.inc"
 };

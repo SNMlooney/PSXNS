@@ -3,7 +3,7 @@
 .text
 .global _start
 _start:
-    movz x0, #0x4000, lsl #16
+    movz x0, #(IMAGE_BASE >> 16), lsl #16
     msr vbar_el1, x0
     add x1, x0, #4, lsl #12      // L1
     add x2, x0, #5, lsl #12      // L2
@@ -12,7 +12,7 @@ _start:
     add x5, x0, #2, lsl #12      // read-only alias
 
     add x8, x2, #3
-    str w8, [x1, #8]            // L1[1] -> L2
+    str w8, [x1, #((IMAGE_BASE >> 30) * 8)]  // L1 slot for this GiB
     add x8, x3, #3
     str w8, [x2]                 // L2[0] -> L3
     add x8, x0, #0x483

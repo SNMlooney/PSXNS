@@ -44,7 +44,7 @@ class Board {
     }
 public:
     static constexpr u64 entry = 0x80000000, scratch = entry + 4096, uart = 0x70006000;
-    static constexpr u64 mmu_entry = 0x40000000, table_base = mmu_entry + 0x4000;
+    static constexpr u64 low_entry = 0x40000000;
     static constexpr u64 timer_base = 0x70001000;
     Serial serial;
     Timer timer;
@@ -55,17 +55,18 @@ public:
         serial.busy = delta >= serial.busy ? 0 : serial.busy - delta;
     }
     explicit Board(std::span<const u8> code, u64 start = entry) : base(start) {
-        if (base != entry && base != mmu_entry) throw Fault("invalid memory layout");
+        if (base != entry && base != low_entry) throw Fault("invalid memory layout");
         if (code.empty() || code.size() > rom.size()) throw Fault("invalid image size");
         std::copy(code.begin(), code.end(), rom.begin());
     }
     u64 start() const { return base; }
     u64 data() const { return base + 4096; }
+    u64 table_base() const { return base + 0x4000; }
     u64 descriptor(u64 addr) const {
         // Walk only physical table RAM. A bad root must never read a device.
-        if (addr % 8 || addr < table_base || addr - table_base >= tables.size()*sizeof(u32))
+        if (addr % 8 || addr < table_base() || addr - table_base() >= tables.size()*sizeof(u32))
             throw Fault("invalid table address");
-        const auto i = (addr - table_base)/4;
+        const auto i = (addr - table_base())/4;
         return tables[i] | (u64(tables[i+1]) << 32);
     }
     u32 read(u64 addr, unsigned width, bool fetch = false) {
@@ -76,8 +77,8 @@ public:
         if (width == 4 && addr == timer_base + 4) return timer.pending();
         if (width == 4 && addr == timer_base + 8) return u32(ticks);
         if (addr == uart + 20 && width == 4) return serial.status();
-        if (width == 4 && addr >= table_base && addr-table_base < tables.size()*sizeof(u32))
-            return tables[(addr-table_base)/4];
+        if (width == 4 && addr >= table_base() && addr-table_base() < tables.size()*sizeof(u32))
+            return tables[(addr-table_base())/4];
         const u8* p;
         if (fits(addr, base, width)) p = rom.data() + (addr - base);
         else if (fits(addr, data(), width)) p = ram.data() + (addr - data());
@@ -94,8 +95,8 @@ public:
             return;
         }
         if (addr == uart && width == 1) return serial.send(u8(value));
-        if (width == 4 && addr >= table_base && addr-table_base < tables.size()*sizeof(u32)) {
-            tables[(addr-table_base)/4] = value;
+        if (width == 4 && addr >= table_base() && addr-table_base() < tables.size()*sizeof(u32)) {
+            tables[(addr-table_base())/4] = value;
             return;
         }
         if (!fits(addr, data(), width)) throw Fault("invalid write");

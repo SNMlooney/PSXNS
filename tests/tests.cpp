@@ -99,14 +99,15 @@ static void timer_checks() {
     fault("nested IRQ unsupported", [&]{ bad.run(invalid); });
 }
 
-static void mmu_checks() {
-    constexpr u64 start = Board::mmu_entry, root = Board::table_base;
-    constexpr u64 middle = root + 4096, leaf = middle + 4096;
-    constexpr u64 rw = start+4096, ro = start+8192;
-    Board b(mmu_demo, start);
+static void mmu_checks(std::span<const u8> code, u64 start) {
+    Board b(code, start);
+    const u64 root = start+0x4000, middle = root+4096, leaf = middle+4096;
+    const u64 rw = start+4096, ro = start+8192;
     Cpu c(b.start());
     check(c.mmu.translate(b, ro, Access::load) == ro, "MMU initially off");
     c.run(b);
+    check(b.descriptor(root+8*(start >> 30)) == (middle|3), "L1 slot selects this GiB");
+    check(b.descriptor(root+8*(3-(start >> 30))) == 0, "other L1 slot empty");
     check(c.mmu.enabled() && c.aborts == 1 && !c.handling, "one synchronous abort");
     check(c.steps == 45 && c.pc == start+0x98, "MMU halt");
     check(c.x[10] == 42 && c.x[6] == 42 && b.read(rw,4) == 42, "alias and denied store");
@@ -130,6 +131,8 @@ static void mmu_checks() {
     denied(rw,Access::fetch,0x8600000f);
     denied(ro,Access::fetch,0x8600000f);
     denied(0,Access::load,0x96000005);
+    denied(start == Board::entry ? Board::low_entry : Board::entry,Access::fetch,0x86000005);
+    denied(start+(u64{1}<<32),Access::load,0x96000005);
     denied(start+0x200000,Access::store,0x96000046);
     denied(start+0x3000,Access::fetch,0x86000007);
     denied(u64{1}<<39,Access::load,0x96000000);
@@ -156,7 +159,7 @@ static void mmu_checks() {
 
     // Stop just after the vector is entered. A second fault must preserve
     // the original state instead of recursively re-entering the handler.
-    Board bad(mmu_demo,start);
+    Board bad(code,start);
     Cpu second(start);
     second.irq_masked = false;
     fault("instruction budget exhausted", [&]{ second.run(bad,37); });
@@ -177,7 +180,8 @@ static void mmu_checks() {
 }
 
 int main() {
-    mmu_checks();
+    mmu_checks(mmu_demo, Board::entry);
+    mmu_checks(mmu_low_demo, Board::low_entry);
     timer_checks();
     Board b(hello);
     Cpu c;

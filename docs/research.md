@@ -34,7 +34,7 @@ The checked-in guest bytes avoid a cross-compiler dependency for ordinary builds
 
 ```sh
 python3 tools/assemble.py
-git diff --exit-code -- guest/hello.inc guest/timer.inc guest/mmu.inc
+git diff --exit-code -- guest/hello.inc guest/timer.inc guest/mmu.inc guest/mmu_low.inc
 make verify
 ```
 
@@ -46,10 +46,14 @@ The generator extracts a self-contained .text section. Keep all labels local and
 
 ## Milestone 0.3 results
 
-[Virtual memory and synchronous exceptions](mmu.md) passed the third guest test. The suite now has 83 checks. All three guest traces match the optional CPU comparison under the conditions described for each experiment. The higher-address translation case is unresolved. AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled.
+[Virtual memory and synchronous exceptions](mmu.md) passed the third guest test. The suite now has 83 checks. All three guest traces match the optional CPU comparison under the conditions described for each experiment. The higher-address test was unresolved in this version. AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled.
+
+## Milestone 0.4 results
+
+[Two-address validation](mmu.md) resolves the reference CPU setup problem. The C++ suite runs 128 checks. Unicorn matches all four instruction sequences. QEMU system emulation independently handles the two memory faults and returns to the expected addresses. The 0.3 lower-address trace digest is unchanged.
 
 ## Next experiments
 
-1. **Compare full-system behavior.** Reproduce the memory demo on another backend at both address ranges. Compare fault syndromes and vector entry without host-supplied exception registers. Investigate the higher-address fetch failure before expanding the memory model.
+1. **Expand exception coverage.** Compare a blocked instruction fetch and an unmapped data load against QEMU, then check how a pending timer behaves across exception return.
 2. **Host feasibility.** Benchmark the same test corpus on a PC and an already available compatible Linux host. Record CPU features, memory use and throughput. A single serial loop cannot predict OS performance.
 3. **Reassess feasibility.** Multiprocessor startup, full address translation, storage, display, GPU, system controllers and the required initial machine state remain unresolved. There is no OS boot estimate.

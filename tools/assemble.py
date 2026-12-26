@@ -6,13 +6,18 @@ import subprocess
 
 zig = os.getenv("ZIG", "zig")
 Path("build").mkdir(exist_ok=True)
-for name in ("hello", "timer", "mmu"):
-    subprocess.run([zig, "cc", "-target", "aarch64-freestanding", "-c",
-                    f"guest/{name}.S", "-o", f"build/{name}.o"], check=True)
+for name, source, flags in [
+    ("hello", "hello", []),
+    ("timer", "timer", []),
+    ("mmu", "mmu", ["-DIMAGE_BASE=0x80000000"]),
+    ("mmu_low", "mmu", ["-DIMAGE_BASE=0x40000000"]),
+]:
+    subprocess.run([zig, "cc", "-target", "aarch64-freestanding", *flags, "-c",
+                    f"guest/{source}.S", "-o", f"build/{name}.o"], check=True)
     subprocess.run([zig, "objcopy", "-j", ".text", "-O", "binary",
                     f"build/{name}.o", f"build/{name}.bin"], check=True)
     data = Path(f"build/{name}.bin").read_bytes()
-    lines = [f"// Generated from guest/{name}.S by tools/assemble.py"]
+    lines = [f"// Generated from guest/{source}.S by tools/assemble.py"]
     for i in range(0, len(data), 8):
         lines.append("    " + ", ".join(f"0x{b:02x}" for b in data[i:i+8]) + ",")
     Path(f"guest/{name}.inc").write_text("\n".join(lines) + "\n")

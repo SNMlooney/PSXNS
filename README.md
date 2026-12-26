@@ -2,7 +2,7 @@
 
 An experiment in running Arm system software on x86-64 Linux. The long-term question is whether an original PlayStation 4 could host a machine model capable of booting Horizon OS.
 
-**Milestone 0.3 — virtual memory.** An original AArch64 program now builds page tables, traps a read-only write and resumes execution. The serial and timer experiments remain available.
+**Milestone 0.4 — memory translation at two addresses.** The same AArch64 test now runs at `0x80000000` and `0x40000000`. A new QEMU check verifies that the CPU rejects a write to a protected page and returns to the expected instruction.
 
 PSXNS cannot boot Horizon OS, run games or start on a stock PS4. No console is needed to try it.
 
@@ -19,9 +19,11 @@ make test
 Expected output after compilation
 
 ```text
-83 checks passed
+128 checks passed
 PSXNS | Timer IRQ acknowledged
 PASS  irqs=1  resume=0x80000028  ticks=49  steps=20
+PSXNS | Read-only write blocked
+PASS  value=42  aborts=1  fault=0x80002000  resume=0x80000094  steps=45
 PSXNS | Read-only write blocked
 PASS  value=42  aborts=1  fault=0x40002000  resume=0x40000094  steps=45
 PSXNS | AArch64 online
@@ -30,12 +32,17 @@ PASS  bytes=23  polls=45  steps=239
 
 | Command | What you get |
 | --- | --- |
-| `./build/psxns --mmu --trace` | See the read-only write trigger an exception |
+| `./build/psxns --mmu --trace` | Run the memory demo at `0x80000000` |
+| `./build/psxns --mmu-low --trace` | Replay the original 0.3 demo at `0x40000000` |
 | `make run` | Run the serial demo |
 | `./build/psxns --timer --trace` | Follow the interrupt into the handler and back |
-| `make verify` | Run tests and check all three instruction traces with sha256sum |
+| `make verify` | Run tests and check all four instruction traces with sha256sum |
+| `make verify-unicorn` | Optional comparison of all four traces using Python and Unicorn |
+| `make verify-qemu` | Optional comparison of both memory traces using Python and QEMU |
 | `./build/psxns --trace 2>build/trace` | Save instruction addresses and opcodes for inspection |
 | `make clean` | Remove local build products |
+
+The default checks need no emulator packages. See [optional verification](docs/mmu.md#optional-verification) for requirements.
 
 ## See a blocked write
 

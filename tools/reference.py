@@ -98,11 +98,16 @@ def timer():
     compare(cpu, trace, "build/timer.trace", 1)
 
 
-def mmu():
-    base = 0x40000000
-    cpu, trace = guest("mmu", base)
+def mmu(name, base):
+    cpu, trace = guest(name, base)
     cpu.mem_map(base+0x4000, 3*4096)
     cpu.reg_write(UC_ARM64_REG_PSTATE, 0x3c5)
+    # Unicorn 2.1.4 can execute A64 instructions with an AArch32 page walk.
+    # Explicitly select AArch64 for lower ELs in this isolated CPU model.
+    scr_el3 = (3, 6, 1, 1, 0)
+    rw = 1 << 10
+    cpu.cpr_write(*scr_el3, cpu.cpr_read(*scr_el3) | rw)
+    require(cpu.cpr_read(*scr_el3) & rw, "AArch64 translation unavailable")
     cpu.ctl_set_tlb_mode(UC_TLB_CPU)
     faults = []
 
@@ -125,10 +130,11 @@ def mmu():
     vector = cpu.reg_read(UC_ARM64_REG_VBAR_EL1) + 0x200
     cpu.emu_start(vector, base+4096, count=32)
     require(len(faults) == 1, "unexpected additional fault")
-    compare(cpu, trace, "build/mmu.trace", 42, base)
+    compare(cpu, trace, f"build/{name}.trace", 42, base)
 
 
 if __name__ == "__main__":
     serial()
     timer()
-    mmu()
+    mmu("mmu", ENTRY)
+    mmu("mmu_low", 0x40000000)
